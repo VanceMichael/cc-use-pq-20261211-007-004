@@ -3,7 +3,7 @@ import {encodeFixture} from '../wire/fixture.js';
 import {pathToFileURL} from 'node:url';
 import {IntakeService} from './service.js';
 import {encode, type Examination} from '../wire/examination.js';
-import {readDesk, readReceiptFile, receiveExport} from './files.js';
+import {readDesk, readReceiptFile, receiveExport, updateDesk} from './files.js';
 import {type Receipt} from './receipts.js';
 
 const EXAMPLE_LOT = 'LOT-2026-01';
@@ -44,7 +44,17 @@ export async function run(argv: readonly string[]): Promise<unknown> {
   if (action === 'inspect' && ledger && argv.length <= 5) {
     return (await readDesk(ledger)).inspect(argv.slice(2));
   }
-  if (!ledger || argv.length > (action === 'ingest' || action === 'handoff' ? 4 : 3)) throw new Error('usage: demo | fixture JSONL EXPORT BATCH | inspect LEDGER ACTION | ingest LEDGER EXPORT [DECLARATION] | list LEDGER | status/receipt/evidence LEDGER LOT | verify LEDGER JSON');
+  if (action === 'calibration' && ledger && argv.length <= 3) {
+    const service = await readDesk(ledger);
+    return service.calibrationReview(identifier);
+  }
+  if (action === 'calibrate' && ledger && identifier && argv.length === 3) {
+    const notice = await readReceiptFile(identifier);
+    return updateDesk(ledger, service => service.registerCalibration(notice));
+  }
+  if (!ledger || argv.length > (action === 'ingest' || action === 'handoff' ? 4 : 3)) {
+    throw new Error('usage: demo | fixture JSONL EXPORT BATCH | inspect LEDGER ACTION | ingest LEDGER EXPORT [DECLARATION] | calibrate LEDGER NOTICE_JSON | calibration LEDGER [NOTICE_ID] | list LEDGER | status/receipt/evidence LEDGER LOT | verify LEDGER JSON');
+  }
   if (action === 'ingest' && identifier) return receiveExport(ledger, identifier, declaration);
   const service = await readDesk(ledger);
   if (action === 'handoff' && identifier) {
@@ -59,7 +69,7 @@ export async function run(argv: readonly string[]): Promise<unknown> {
     case 'verify': {
       const raw = await readReceiptFile(identifier);
       if (!raw || typeof raw !== 'object') return {state: 'invalid'};
-      return {state: service.verify(raw as Receipt)};
+      return service.verifyDetailed(raw as Receipt);
     }
     default: throw new Error('unknown desk command');
   }

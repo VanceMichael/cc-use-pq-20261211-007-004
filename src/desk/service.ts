@@ -2,12 +2,13 @@ import {FormatError} from '../wire/bytes.js';
 import {FrameReader, type FrameItem} from '../wire/frame.js';
 import {decode} from '../wire/examination.js';
 import {Checkpoint} from './checkpoint.js';
-import {checkReceipt, issueReceipt, type Receipt} from './receipts.js';
+import {checkReceipt, issueReceipt, type Receipt, type ReceiptStatus} from './receipts.js';
 import {ExportVerification, type ExportDeclaration} from '../wire/export.js';
 import {ExportReconciliation} from '../lab/reconciliation.js';
 import {checkHandoff, consignment, type Handoff, makeHandoff} from './handoff.js';
 import {inspectDesk} from './inspection.js';
 import {lotView} from '../lab/registry.js';
+import type {CalibrationNotice} from '../lab/calibration.js';
 
 type Outcome = 'accepted' | 'rejected' | 'duplicate' | 'conflict' | 'wire-fault' | 'entry-fault' | 'undeclared-meter';
 interface Finding {
@@ -91,7 +92,7 @@ export class IntakeService {
     return this.checkpoint.serialize();
   }
 
-  verify(receipt: Receipt) {
+  verify(receipt: Receipt): ReceiptStatus {
     if (!receipt || typeof receipt.lot !== 'string') return 'invalid';
     let lot;
     try {
@@ -99,20 +100,50 @@ export class IntakeService {
     } catch (error) {
       if (!(error instanceof FormatError) || error.code !== 'not-found') throw error;
     }
-    return checkReceipt(receipt, lot);
+    return checkReceipt(receipt, lot, lot ? this.checkpoint.affectedFor(lot) : []);
+  }
+
+  /** Verify with the calibration basis attached so issued receipts remain traceable to a failure cause. */
+  verifyDetailed(receipt: Receipt) {
+    const state = this.verify(receipt);
+    const detail: {state: ReceiptStatus; notices?: CalibrationNotice[]} = {state};
+    if (state === 'calibration-void' && receipt && typeof receipt.lot === 'string') {
+      const lot = this.checkpoint.lot(receipt.lot);
+      const ids = new Set(this.checkpoint.activeAffectedFor(lot).map(finding => finding.noticeId));
+      detail.notices = this.checkpoint.notices().filter(notice => ids.has(notice.id));
+    }
+    return detail;
   }
 
   receipt(lot: string) {
-    return issueReceipt(this.checkpoint.lot(lot));
+    const current = this.checkpoint.lot(lot);
+    return issueReceipt(current, this.checkpoint.activeAffectedFor(current));
   }
 
   status(lot: string) {
-    return lotView(this.checkpoint.lot(lot));
+    const current = this.checkpoint.lot(lot);
+    return lotView(current, this.checkpoint.affectedFor(current));
   }
 
   evidence(lot: string) {
     this.checkpoint.lot(lot);
     return this.checkpoint.evidenceFor(lot);
+  }
+
+  registerCalibration(input: unknown) {
+    const notice = this.checkpoint.registerCalibration(input);
+    return {notice, review: this.checkpoint.reviewCalibration(notice.id)[0]!};
+  }
+
+  calibrationReview(noticeId?: string) {
+    if (noticeId !== undefined && !this.checkpoint.notices().some(notice => notice.id === noticeId)) {
+      throw new FormatError('not-found', 'calibration notice is not in the ledger');
+    }
+    return this.checkpoint.reviewCalibration(noticeId);
+  }
+
+  calibrationNotices() {
+    return this.checkpoint.notices();
   }
 
   lots() {

@@ -12,7 +12,14 @@
 - `ingest LEDGER EXPORT [DECLARATION]` 收验输出中的序号、结果和报错位置。带声明时完整比对原始长度和 SHA-256，并隔离未声明仪器。文件不完整时整次不入账。
 - `list LEDGER` 列出样本和总数。用 `status LEDGER LOT`、`evidence LEDGER LOT`、`inspect LEDGER history LOT` 分别查当前状态、原始收验结论、历次检测和复验理由。
 - `inspect LEDGER serial METER SERIAL` 查已收仪器记录，`inspect LEDGER compare LOT LOT` 比对两份样本，`inspect LEDGER boundary LOT MARGIN` 提取离政策边线以内指定范围的测项。
-- `receipt LEDGER LOT` 导出当前合格凭证。用 `verify LEDGER RECEIPT` 查是否仍有效、已撤回、未入账或内容有变。凭证摘要用于完整性检查，不能替代数字签名。
+- `receipt LEDGER LOT` 导出当前合格凭证。用 `verify LEDGER RECEIPT` 查是否仍有效、已撤回、未入账、内容有变或因校准失效作废（calibration-void，附失效公告依据）。凭证摘要用于完整性检查，不能替代数字签名。
+- `calibrate LEDGER NOTICE_JSON` 登记一条仪器校准失效公告（meter、firstSerial、lastSerial、metric、reason，id 可省略自动生成）。`calibration LEDGER [NOTICE_ID]` 按受影响区间复验现有凭证，逐批列出受影响读数、所在轮次及当前结论是否仍依赖它们。
+
+## 校准失效登记
+
+化验员确认某台仪器某段序号的指标刻度失效后，以公告形式登记仪器号、序号闭区间、指标和原因，公告随账本日志持久化并可重放恢复。区间只命中匹配指标的测值帧：公告后到达的区间内测值帧以 `calibration-invalid` 拒收，无法形成有效检测，也不会让已确认有效的材料失效或重新产生无效凭证；同序号已存在的帧仍按重复或冲突规则处理。
+
+登记不改动既有证据和结论，而是标记当前结论是否仍依赖失效读数。当前轮次依赖失效读数的样本不能签发新的合格凭证（calibration-hold），此前已发凭证核验为 `calibration-void` 并可查到失效公告的原因和依据；仅历史失败轮次命中、当前轮次已由不受影响证据完成复验的样本维持合格，旧凭证继续有效。交接清单中不依赖该区间的批次与其他清单里的旧凭证可继续独立核对、照常移交，受影响批次单列暂缓原因。
 
 ## 仪器帧与收验规则
 

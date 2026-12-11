@@ -58,8 +58,8 @@ async function replaceDesk(file: string, service: IntakeService): Promise<void> 
   }
 }
 
-export async function receiveExport(file: string, exportFile: string, declarationFile?: string) {
-  const declaration = declarationFile ? validateDeclaration(JSON.parse(await readFile(declarationFile, 'utf8'))) : undefined;
+/** Run a single mutating desk operation under the writer lock, persisting only on success. */
+export async function updateDesk<T>(file: string, mutate: (service: IntakeService) => Promise<T> | T): Promise<T> {
   const lockFile = file + '.lock';
   let lock;
   try {
@@ -73,13 +73,21 @@ export async function receiveExport(file: string, exportFile: string, declaratio
   try {
     await lock.writeFile(String(process.pid) + '\n');
     const service = await readDesk(file);
-    const report = await service.ingest(createReadStream(exportFile), declaration);
+    const result = await mutate(service);
     await replaceDesk(file, service);
-    return {report, summary: service.summary()};
+    return result;
   } finally {
     await lock.close();
     await unlink(lockFile);
   }
+}
+
+export async function receiveExport(file: string, exportFile: string, declarationFile?: string) {
+  const declaration = declarationFile ? validateDeclaration(JSON.parse(await readFile(declarationFile, 'utf8'))) : undefined;
+  return updateDesk(file, async service => {
+    const report = await service.ingest(createReadStream(exportFile), declaration);
+    return {report, summary: service.summary()};
+  });
 }
 
 export async function readReceiptFile(path: string): Promise<unknown> {

@@ -1,6 +1,7 @@
 import {FormatError, sha256} from '../wire/bytes.js';
 import {TESTS, type Measure} from '../wire/examination.js';
 import {activeRound, type Evidence, type Lot, lotPhase} from '../lab/lots.js';
+import type {AffectedEvidence} from '../lab/registry.js';
 
 export interface DocumentReading {
   metric: Measure;
@@ -56,10 +57,16 @@ function bodyDigest(body: ReceiptBody): string {
   }));
 }
 
-export function issueReceipt(lot: Lot): Receipt {
+export function issueReceipt(lot: Lot, calibration: AffectedEvidence[] = []): Receipt {
   const round = activeRound(lot);
   if (lotPhase(lot) !== 'qualified' || !round.close) {
     throw new FormatError('no-receipt', 'only a current qualified lot can receive a receipt');
+  }
+  const blocked = calibration.filter(finding => finding.round === round.number);
+  if (blocked.length) {
+    throw new FormatError('calibration-hold',
+      'a new receipt requires valid measurements; readings covered by notice '
+      + blocked.map(finding => finding.noticeId).join(', ') + ' are no longer valid');
   }
   const body: ReceiptBody = {
     schema: 1,
@@ -88,9 +95,10 @@ export function issueReceipt(lot: Lot): Receipt {
   return {...body, digest: bodyDigest(body)};
 }
 
-export type ReceiptStatus = 'current' | 'withdrawn' | 'unknown' | 'changed' | 'invalid';
+export type ReceiptStatus = 'current' | 'withdrawn' | 'unknown' | 'changed' | 'invalid' | 'calibration-void';
 
-export function checkReceipt(receipt: Receipt, lot: Lot | undefined): ReceiptStatus {
+export function checkReceipt(receipt: Receipt, lot: Lot | undefined,
+                             calibration: AffectedEvidence[] = []): ReceiptStatus {
   try {
     if (!receipt || receipt.schema !== 1 || receipt.digest !== bodyDigest(receipt)) return 'invalid';
   } catch (error) {
@@ -98,6 +106,9 @@ export function checkReceipt(receipt: Receipt, lot: Lot | undefined): ReceiptSta
     throw error;
   }
   if (!lot || lot.id !== receipt.lot) return 'unknown';
+  const round = activeRound(lot);
+  // The active conclusion still rests on readings whose calibration has since been declared failed.
+  if (calibration.some(finding => finding.round === round.number)) return 'calibration-void';
   if (lot.void) {
     const {void: _, ...beforeVoid} = lot;
     return lotPhase(beforeVoid) === 'qualified' && issueReceipt(beforeVoid).digest === receipt.digest
